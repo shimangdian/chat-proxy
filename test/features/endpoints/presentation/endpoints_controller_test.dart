@@ -8,6 +8,8 @@ void main() {
 
     expect(state.endpoints, hasLength(1));
     expect(state.activeEndpointId, 'edgefn-default');
+    expect(state.globalPresetPrompt, isNull);
+    expect(state.globalSkills, isEmpty);
     expect(state.activeEndpoint.name, 'edgefn.net');
     expect(state.activeEndpoint.defaultModel, 'GLM-5.1');
     expect(
@@ -41,6 +43,14 @@ void main() {
         ),
       ],
       activeEndpointId: 'custom-apibox',
+      globalPresetPrompt: '全局提示词',
+      globalSkills: const [
+        SkillDefinition(
+          id: 'global-planner',
+          name: 'Global Planner',
+          prompt: '先拆解任务。',
+        ),
+      ],
     );
 
     final migrated = migrateEndpointState(persistedState);
@@ -49,6 +59,8 @@ void main() {
     expect(migrated.endpoints.first.id, 'edgefn-default');
     expect(migrated.endpoints.last.id, 'custom-apibox');
     expect(migrated.activeEndpointId, 'custom-apibox');
+    expect(migrated.globalPresetPrompt, '全局提示词');
+    expect(migrated.globalSkills.single.id, 'global-planner');
   });
 
   test('migration falls back to edgefn when active endpoint was legacy', () {

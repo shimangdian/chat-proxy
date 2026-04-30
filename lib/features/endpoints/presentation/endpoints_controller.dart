@@ -27,10 +27,14 @@ class EndpointState {
   const EndpointState({
     required this.endpoints,
     required this.activeEndpointId,
+    this.globalPresetPrompt,
+    this.globalSkills = const [],
   });
 
   final List<EndpointConfig> endpoints;
   final String activeEndpointId;
+  final String? globalPresetPrompt;
+  final List<SkillDefinition> globalSkills;
 
   EndpointConfig get activeEndpoint {
     return endpoints.firstWhere((endpoint) => endpoint.id == activeEndpointId);
@@ -39,16 +43,25 @@ class EndpointState {
   EndpointState copyWith({
     List<EndpointConfig>? endpoints,
     String? activeEndpointId,
+    String? globalPresetPrompt,
+    List<SkillDefinition>? globalSkills,
+    bool clearGlobalPresetPrompt = false,
   }) {
     return EndpointState(
       endpoints: endpoints ?? this.endpoints,
       activeEndpointId: activeEndpointId ?? this.activeEndpointId,
+      globalPresetPrompt: clearGlobalPresetPrompt
+          ? null
+          : globalPresetPrompt ?? this.globalPresetPrompt,
+      globalSkills: globalSkills ?? this.globalSkills,
     );
   }
 
   Map<String, dynamic> toJson() {
     return {
       'activeEndpointId': activeEndpointId,
+      'globalPresetPrompt': globalPresetPrompt,
+      'globalSkills': globalSkills.map((skill) => skill.toJson()).toList(),
       'endpoints': endpoints.map((endpoint) => endpoint.toJson()).toList(),
     };
   }
@@ -73,10 +86,22 @@ class EndpointState {
             endpoints.any((endpoint) => endpoint.id == activeEndpointId)
         ? activeEndpointId
         : endpoints.first.id;
+    final globalPresetPrompt = json['globalPresetPrompt'];
+    final globalSkillsValue = json['globalSkills'];
 
     return EndpointState(
       endpoints: endpoints,
       activeEndpointId: resolvedActiveEndpointId,
+      globalPresetPrompt:
+          globalPresetPrompt is String && globalPresetPrompt.trim().isNotEmpty
+          ? globalPresetPrompt
+          : null,
+      globalSkills: globalSkillsValue is List
+          ? globalSkillsValue
+                .whereType<Map<String, dynamic>>()
+                .map(SkillDefinition.fromJson)
+                .toList()
+          : const [],
     );
   }
 }
@@ -116,6 +141,8 @@ class EndpointsController extends Notifier<EndpointState> {
     required Uri baseUrl,
     required String defaultModel,
     String? apiKeyRef,
+    String? presetPrompt,
+    List<SkillDefinition> skills = const [],
   }) {
     final endpoint = EndpointConfig(
       id: id ?? DateTime.now().microsecondsSinceEpoch.toString(),
@@ -124,10 +151,16 @@ class EndpointsController extends Notifier<EndpointState> {
       baseUrl: baseUrl,
       defaultModel: defaultModel,
       apiKeyRef: apiKeyRef,
+      presetPrompt: presetPrompt,
+      skills: skills,
       capabilities: const {
         ModelCapability.text,
         ModelCapability.vision,
         ModelCapability.streaming,
+        ModelCapability.audioInput,
+        ModelCapability.videoInput,
+        ModelCapability.location,
+        ModelCapability.skills,
       },
     );
 
@@ -146,6 +179,22 @@ class EndpointsController extends Notifier<EndpointState> {
     state = state.copyWith(
       endpoints: endpoints,
       activeEndpointId: activeEndpointId,
+    );
+    unawaited(_persist());
+  }
+
+  void updateGlobalPromptSettings({
+    required String? presetPrompt,
+    required List<SkillDefinition> skills,
+  }) {
+    _hasLocalChanges = true;
+    final trimmedPrompt = presetPrompt?.trim();
+    state = state.copyWith(
+      globalPresetPrompt: trimmedPrompt == null || trimmedPrompt.isEmpty
+          ? null
+          : trimmedPrompt,
+      clearGlobalPresetPrompt: trimmedPrompt == null || trimmedPrompt.isEmpty,
+      globalSkills: skills,
     );
     unawaited(_persist());
   }
@@ -186,6 +235,8 @@ EndpointState defaultEndpointState() {
   return EndpointState(
     endpoints: [_defaultEndpoint()],
     activeEndpointId: _defaultEndpointId,
+    globalPresetPrompt: null,
+    globalSkills: const [],
   );
 }
 
@@ -213,6 +264,8 @@ EndpointState migrateEndpointState(EndpointState? persistedState) {
   return EndpointState(
     endpoints: endpoints,
     activeEndpointId: activeEndpointId,
+    globalPresetPrompt: persistedState.globalPresetPrompt,
+    globalSkills: persistedState.globalSkills,
   );
 }
 
@@ -228,6 +281,10 @@ EndpointConfig _defaultEndpoint() {
       ModelCapability.text,
       ModelCapability.vision,
       ModelCapability.streaming,
+      ModelCapability.audioInput,
+      ModelCapability.videoInput,
+      ModelCapability.location,
+      ModelCapability.skills,
     },
   );
 }

@@ -85,7 +85,7 @@ class _RequestLogTile extends StatelessWidget {
           builder: (context) => _RequestLogDetailsSheet(entry: entry),
         ),
         leading: CircleAvatar(
-          backgroundColor: statusColor.withOpacity(0.12),
+          backgroundColor: statusColor.withValues(alpha: 0.12),
           child: Icon(
             entry.errorMessage == null ? Icons.check : Icons.error_outline,
             color: statusColor,

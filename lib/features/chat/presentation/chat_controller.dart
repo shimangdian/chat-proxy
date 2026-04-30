@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:chat_proxy/features/chat/domain/chat_message.dart';
 import 'package:chat_proxy/features/endpoints/domain/endpoint_config.dart';
+import 'package:chat_proxy/features/endpoints/presentation/endpoints_controller.dart';
 import 'package:chat_proxy/llm/adapters/llm_adapter_registry.dart';
 import 'package:chat_proxy/llm/models/llm_request.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,6 +20,7 @@ class ChatState {
     this.attachments = const [],
     this.options = const ChatOptions(),
     this.isStreaming = false,
+    this.pendingQuote,
   });
 
   final List<Conversation> conversations;
@@ -28,6 +30,7 @@ class ChatState {
   final List<ComposerAttachment> attachments;
   final ChatOptions options;
   final bool isStreaming;
+  final QuotedMessage? pendingQuote;
 
   Conversation get selectedConversation {
     return conversations.firstWhere(
@@ -47,6 +50,8 @@ class ChatState {
     List<ComposerAttachment>? attachments,
     ChatOptions? options,
     bool? isStreaming,
+    QuotedMessage? pendingQuote,
+    bool clearPendingQuote = false,
   }) {
     return ChatState(
       conversations: conversations ?? this.conversations,
@@ -58,6 +63,9 @@ class ChatState {
       attachments: attachments ?? this.attachments,
       options: options ?? this.options,
       isStreaming: isStreaming ?? this.isStreaming,
+      pendingQuote: clearPendingQuote
+          ? null
+          : pendingQuote ?? this.pendingQuote,
     );
   }
 }
@@ -164,6 +172,38 @@ final message = '下一步接入真实 LLM adapter';
     );
   }
 
+  void quoteMessage(ChatMessage message) {
+    state = state.copyWith(
+      pendingQuote: QuotedMessage(
+        id: message.id,
+        role: message.role,
+        previewText: message.previewText,
+      ),
+    );
+  }
+
+  void clearQuotedMessage() {
+    state = state.copyWith(clearPendingQuote: true);
+  }
+
+  void toggleSkill(String skillKey, EndpointConfig endpoint) {
+    final enabledSkills = _enabledSkillBindings(endpoint);
+    final currentIds = state.options.activeSkillIds;
+    final nextIds = currentIds.isEmpty
+        ? enabledSkills.map((binding) => binding.key).toSet()
+        : {...currentIds};
+
+    if (nextIds.contains(skillKey)) {
+      nextIds.remove(skillKey);
+    } else {
+      nextIds.add(skillKey);
+    }
+
+    state = state.copyWith(
+      options: state.options.copyWith(activeSkillIds: nextIds),
+    );
+  }
+
   Future<void> sendMessage(EndpointConfig endpoint) async {
     final text = state.composerText.trim();
     if (text.isEmpty && state.attachments.isEmpty) {
@@ -171,16 +211,7 @@ final message = '下一步接入真实 LLM adapter';
     }
 
     final now = DateTime.now();
-    final userParts = <MessagePart>[
-      if (text.isNotEmpty)
-        MessagePart(type: MessagePartType.markdown, text: text),
-      for (final attachment in state.attachments)
-        MessagePart(
-          type: MessagePartType.imageFile,
-          uri: Uri.file(attachment.path),
-          mimeType: attachment.mimeType,
-        ),
-    ];
+    final userParts = _messagePartsFromComposer(text, state.attachments);
 
     final userMessage = ChatMessage(
       id: 'user-${now.microsecondsSinceEpoch}',
@@ -189,6 +220,7 @@ final message = '下一步接入真实 LLM adapter';
       createdAt: now,
       status: ChatMessageStatus.completed,
       model: endpoint.defaultModel,
+      quotedMessage: state.pendingQuote,
     );
 
     final assistantMessage = ChatMessage(
@@ -222,6 +254,7 @@ final message = '下一步接入真实 LLM adapter';
       attachments: const [],
       options: state.options,
       isStreaming: true,
+      clearPendingQuote: true,
     );
 
     await _streamAssistantResponse(
@@ -245,6 +278,13 @@ final message = '下一步接入真实 LLM adapter';
         .read(llmAdapterRegistryProvider)
         .adapterFor(endpoint.providerType);
     final buffer = StringBuffer();
+    final activeSkills = _resolvedActiveSkills(endpoint);
+    final endpointState = ref.read(endpointsControllerProvider);
+    final systemPrompt = _combinedSystemPrompt(
+      endpointState,
+      endpoint,
+      activeSkills,
+    );
 
     try {
       final request = LlmRequest(
@@ -252,6 +292,8 @@ final message = '下一步接入真实 LLM adapter';
         model: endpoint.defaultModel,
         messages: requestMessages,
         options: state.options,
+        activeSkills: activeSkills,
+        systemPrompt: systemPrompt,
       );
 
       await for (final event in adapter.sendMessage(request)) {
@@ -463,4 +505,113 @@ final message = '下一步接入真实 LLM adapter';
     }
     return text.length <= 22 ? text : '${text.substring(0, 22)}...';
   }
+
+  List<SkillDefinition> _resolvedActiveSkills(EndpointConfig endpoint) {
+    final enabledSkills = _enabledSkillBindings(endpoint);
+    if (state.options.activeSkillIds.isEmpty) {
+      return enabledSkills.map((binding) => binding.skill).toList();
+    }
+    return enabledSkills
+        .where(
+          (binding) =>
+              state.options.activeSkillIds.contains(binding.key) ||
+              state.options.activeSkillIds.contains(binding.skill.id),
+        )
+        .map((binding) => binding.skill)
+        .toList();
+  }
+
+  List<_SkillBinding> _enabledSkillBindings(EndpointConfig endpoint) {
+    final endpointState = ref.read(endpointsControllerProvider);
+    return [
+      for (final skill in endpointState.globalSkills)
+        if (skill.enabled) _SkillBinding('global:${skill.id}', skill),
+      for (final skill in endpoint.skills)
+        if (skill.enabled)
+          _SkillBinding('endpoint:${endpoint.id}:${skill.id}', skill),
+    ];
+  }
+
+  String? _combinedSystemPrompt(
+    EndpointState endpointState,
+    EndpointConfig endpoint,
+    List<SkillDefinition> activeSkills,
+  ) {
+    final sections = <String>[];
+    final globalPresetPrompt = endpointState.globalPresetPrompt?.trim();
+    if (globalPresetPrompt != null && globalPresetPrompt.isNotEmpty) {
+      sections.add(globalPresetPrompt);
+    }
+    final presetPrompt = endpoint.presetPrompt?.trim();
+    if (presetPrompt != null && presetPrompt.isNotEmpty) {
+      sections.add(presetPrompt);
+    }
+    if (activeSkills.isNotEmpty) {
+      sections.add('''
+以下 skills 已启用，请在回答中遵循对应能力边界：
+${activeSkills.map((skill) {
+        final description = skill.description == null || skill.description!.trim().isEmpty ? '' : '说明：${skill.description!.trim()}\n';
+        return '- ${skill.name}\n$description指令：${skill.prompt.trim()}';
+      }).join('\n')}
+''');
+    }
+    if (sections.isEmpty) {
+      return null;
+    }
+    return sections.join('\n\n');
+  }
+
+  List<MessagePart> _messagePartsFromComposer(
+    String text,
+    List<ComposerAttachment> attachments,
+  ) {
+    final parts = <MessagePart>[];
+    if (text.isNotEmpty) {
+      parts.add(MessagePart(type: MessagePartType.markdown, text: text));
+    }
+    for (final attachment in attachments) {
+      switch (attachment.type) {
+        case ComposerAttachmentType.image:
+          if (attachment.path != null) {
+            parts.add(
+              MessagePart(
+                type: MessagePartType.imageFile,
+                uri: Uri.file(attachment.path!),
+                mimeType: attachment.mimeType,
+                fileName: attachment.name,
+              ),
+            );
+          }
+        case ComposerAttachmentType.video:
+          if (attachment.path != null) {
+            parts.add(
+              MessagePart(
+                type: MessagePartType.videoFile,
+                uri: Uri.file(attachment.path!),
+                mimeType: attachment.mimeType,
+                fileName: attachment.name,
+                text: attachment.summary,
+              ),
+            );
+          }
+        case ComposerAttachmentType.location:
+          parts.add(
+            MessagePart(
+              type: MessagePartType.location,
+              text: attachment.summary ?? attachment.name,
+              latitude: attachment.latitude,
+              longitude: attachment.longitude,
+            ),
+          );
+      }
+    }
+    return parts;
+  }
+}
+
+class _SkillBinding {
+  const _SkillBinding(this.key, this.skill);
+
+  final String key;
+  final SkillDefinition skill;
 }

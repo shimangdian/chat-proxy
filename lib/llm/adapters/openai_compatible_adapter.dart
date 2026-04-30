@@ -84,7 +84,10 @@ class OpenAICompatibleAdapter implements LlmAdapter {
   Stream<LlmStreamEvent> sendMessage(LlmRequest request) async* {
     try {
       final apiKey = await _readApiKey(request.endpoint);
-      final messages = await _messagesJson(request.messages);
+      final messages = await _messagesJson(
+        request.messages,
+        systemPrompt: request.systemPrompt,
+      );
       final streamPayload = _completionPayload(
         request: request,
         messages: messages,
@@ -405,9 +408,14 @@ class OpenAICompatibleAdapter implements LlmAdapter {
   }
 
   Future<List<Map<String, dynamic>>> _messagesJson(
-    List<ChatMessage> messages,
-  ) async {
+    List<ChatMessage> messages, {
+    String? systemPrompt,
+  }) async {
     final result = <Map<String, dynamic>>[];
+    final prompt = systemPrompt?.trim();
+    if (prompt != null && prompt.isNotEmpty) {
+      result.add({'role': 'system', 'content': prompt});
+    }
     for (final message in messages) {
       if (message.id.startsWith('welcome')) {
         continue;
@@ -422,7 +430,10 @@ class OpenAICompatibleAdapter implements LlmAdapter {
       if (message.role == ChatRole.user) {
         result.add({
           'role': role,
-          'content': await _userContentParts(message.parts),
+          'content': await _userContentParts(
+            message.parts,
+            quotedMessage: message.quotedMessage,
+          ),
         });
       } else {
         final text = _assistantVisibleText(message.parts).trim();
@@ -435,9 +446,16 @@ class OpenAICompatibleAdapter implements LlmAdapter {
   }
 
   Future<List<Map<String, dynamic>>> _userContentParts(
-    List<MessagePart> parts,
-  ) async {
+    List<MessagePart> parts, {
+    QuotedMessage? quotedMessage,
+  }) async {
     final content = <Map<String, dynamic>>[];
+    if (quotedMessage != null) {
+      content.add({
+        'type': 'text',
+        'text': '引用消息（${quotedMessage.role.name}）：${quotedMessage.previewText}',
+      });
+    }
     for (final part in parts) {
       switch (part.type) {
         case MessagePartType.text:
@@ -475,6 +493,23 @@ class OpenAICompatibleAdapter implements LlmAdapter {
               'image_url': {'url': text},
             });
           }
+        case MessagePartType.videoFile:
+          content.add({
+            'type': 'text',
+            'text':
+                '用户附加了本地视频文件：${part.fileName ?? '未命名视频'}。当前客户端会保留该视频，但此请求仅发送说明文本。',
+          });
+        case MessagePartType.location:
+          content.add({
+            'type': 'text',
+            'text': [
+              '用户共享了位置信息。',
+              if (part.text != null && part.text!.trim().isNotEmpty)
+                '位置描述：${part.text!.trim()}',
+              if (part.latitude != null && part.longitude != null)
+                '坐标：${part.latitude}, ${part.longitude}',
+            ].join('\n'),
+          });
       }
     }
     return content;

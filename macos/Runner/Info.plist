@@ -24,9 +24,15 @@
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>$(PRODUCT_COPYRIGHT)</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Chat Proxy 仅会在你主动分享位置时读取当前位置，并将位置信息附在当前消息中。</string>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Chat Proxy 仅会在你主动使用语音输入或视频录制时访问麦克风。</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Chat Proxy 仅会在你主动使用语音输入时调用系统语音识别。</string>
 </dict>
 </plist>

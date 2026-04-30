@@ -39,8 +39,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
+    expect(find.text('设置'), findsOneWidget);
     expect(find.text('端点与模型'), findsOneWidget);
-    expect(find.text('查看请求日志'), findsOneWidget);
+    expect(find.text('全局提示词与 Skills'), findsOneWidget);
+    expect(find.text('调试与诊断'), findsOneWidget);
     expect(find.text('导入 New API 连接'), findsOneWidget);
   });
 
@@ -124,8 +126,16 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.byTooltip('编辑端点'), findsOneWidget);
+    await tester.tap(find.text('导入 New API 连接'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
 
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('endpoint_import_json')),
+      160,
+      scrollable: _endpointSettingsScrollable.first,
+    );
+    await tester.pump();
     await tester.enterText(
       find.byKey(const Key('endpoint_import_json')),
       '{"_type":"newapi_channel_conn","key":"sk-test","url":"https://api.imported.example"}',
@@ -137,8 +147,9 @@ void main() {
       scrollable: _endpointSettingsScrollable.first,
     );
     await tester.pump();
-    tester.widget<FilledButton>(parseButton).onPressed!();
+    await tester.tap(parseButton);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.scrollUntilVisible(
       find.byKey(const Key('endpoint_name_field')),
       160,
@@ -181,14 +192,19 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    await tester.tap(find.byTooltip('编辑端点').first);
+    await tester.tap(find.text('端点与模型'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
     await tester.scrollUntilVisible(
-      find.byKey(const Key('endpoint_name_field')),
+      find.byTooltip('编辑端点'),
       160,
       scrollable: _endpointSettingsScrollable.first,
     );
     await tester.pump();
+    await tester.tap(find.byTooltip('编辑端点').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
 
     expect(
       _textFormFieldValue(tester, const Key('endpoint_name_field')),

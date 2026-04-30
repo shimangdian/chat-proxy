@@ -7,12 +7,16 @@ class LlmRequest {
     required this.model,
     required this.messages,
     required this.options,
+    required this.activeSkills,
+    this.systemPrompt,
   });
 
   final EndpointConfig endpoint;
   final String model;
   final List<ChatMessage> messages;
   final ChatOptions options;
+  final List<SkillDefinition> activeSkills;
+  final String? systemPrompt;
 }
 
 sealed class LlmStreamEvent {
